@@ -1,4 +1,4 @@
-import argparse
+﻿import argparse
 import sqlite3
 from pathlib import Path
 
@@ -10,6 +10,10 @@ GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search"
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 DEFAULT_DB = "weather.db"
 
+MAJOR_GLOBAL_CITIES = [
+    "Lagos", "London", "New York", "Tokyo", "Ankara", "Cairo",
+    "Nairobi", "Paris", "Dubai", "Sydney", "São Paulo", "Mumbai",
+]
 
 def connect_db(db_path: str = DEFAULT_DB) -> sqlite3.Connection:
     conn = sqlite3.connect(db_path)
@@ -36,21 +40,12 @@ def connect_db(db_path: str = DEFAULT_DB) -> sqlite3.Connection:
     conn.commit()
     return conn
 
-
 def geocode_city(city_query: str) -> dict:
-    """Resolve any city name worldwide to latitude, longitude, and timezone."""
-    response = requests.get(
-        GEOCODING_URL,
-        params={"name": city_query, "count": 1, "language": "en", "format": "json"},
-        timeout=15,
-    )
-    response.raise_for_status()
-    results = response.json().get("results")
+    r = requests.get(GEOCODING_URL, params={"name": city_query, "count": 1, "language": "en", "format": "json"}, timeout=15)
+    r.raise_for_status()
+    results = r.json().get("results")
     if not results:
-        raise ValueError(
-            f"Could not find location '{city_query}'. Try adding a country name, e.g. 'Paris, France'."
-        )
-
+        raise ValueError(f"Could not find location '{city_query}'.")
     top = results[0]
     return {
         "city": top["name"],
@@ -59,7 +54,6 @@ def geocode_city(city_query: str) -> dict:
         "longitude": top["longitude"],
         "timezone": top.get("timezone", "auto"),
     }
-
 
 def fetch_weather(lat: float, lon: float, timezone: str = "auto") -> dict:
     params = {
@@ -71,41 +65,21 @@ def fetch_weather(lat: float, lon: float, timezone: str = "auto") -> dict:
         "forecast_days": 1,
         "timezone": timezone,
     }
-    response = requests.get(FORECAST_URL, params=params, timeout=20)
-    response.raise_for_status()
-    return response.json()
+    r = requests.get(FORECAST_URL, params=params, timeout=20)
+    r.raise_for_status()
+    return r.json()
 
-
-def store_observations(
-    conn: sqlite3.Connection, loc: dict, payload: dict
-) -> tuple[int, int]:
-    inserted = 0
-    skipped = 0
-
-    city = loc["city"]
-    country = loc["country"]
-    lat = loc["latitude"]
-    lon = loc["longitude"]
-
+def store_observations(conn: sqlite3.Connection, loc: dict, payload: dict) -> None:
     hourly = payload.get("hourly", {})
-    times = hourly.get("time", [])
-    temps = hourly.get("temperature_2m", [])
-    humidities = hourly.get("relative_humidity_2m", [])
-
-    for ts, temp, hum in zip(times, temps, humidities):
-        cursor = conn.execute(
+    for ts, temp, hum in zip(hourly.get("time", []), hourly.get("temperature_2m", []), hourly.get("relative_humidity_2m", [])):
+        conn.execute(
             """
             INSERT OR IGNORE INTO observations
                 (city, country, latitude, longitude, observed_at, temperature_c, humidity_pct, wind_speed_kmh)
             VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
             """,
-            (city, country, lat, lon, ts, temp, hum),
+            (loc["city"], loc["country"], loc["latitude"], loc["longitude"], ts, temp, hum),
         )
-        if cursor.rowcount > 0:
-            inserted += 1
-        else:
-            skipped += 1
-
     current = payload.get("current")
     if current and current.get("time"):
         conn.execute(
@@ -119,109 +93,73 @@ def store_observations(
                 wind_speed_kmh = COALESCE(excluded.wind_speed_kmh, observations.wind_speed_kmh)
             """,
             (
-                city,
-                country,
-                lat,
-                lon,
-                current["time"],
-                current.get("temperature_2m"),
-                current.get("relative_humidity_2m"),
-                current.get("wind_speed_10m"),
+                loc["city"], loc["country"], loc["latitude"], loc["longitude"],
+                current["time"], current.get("temperature_2m"),
+                current.get("relative_humidity_2m"), current.get("wind_speed_10m"),
             ),
         )
-
     conn.commit()
-    return inserted, skipped
 
-
-def report_and_plot(
-    conn: sqlite3.Connection, city: str, country: str, out_dir: Path
-) -> None:
-    df = pd.read_sql_query(
-        """
-        SELECT observed_at, temperature_c, humidity_pct, wind_speed_kmh
-        FROM observations
-        WHERE city = ?
-        ORDER BY observed_at ASC
-        """,
-        conn,
-        params=(city,),
-    )
-    if df.empty:
-        print(f"No observations stored for {city}.")
+def plot_metric(conn: sqlite3.Connection, locations: list[dict], column: str, ylabel: str, title: str, out_path: Path) -> None:
+    fig, ax = plt.subplots(figsize=(11, 5.5))
+    plotted = 0
+    for loc in locations:
+        df = pd.read_sql_query(
+            f"SELECT observed_at, {column} FROM observations WHERE city = ? ORDER BY observed_at ASC",
+            conn, params=(loc["city"],),
+        )
+        if df.empty:
+            continue
+        label = f"{loc['city']}, {loc['country']}" if loc["country"] else loc["city"]
+        ax.plot(pd.to_datetime(df["observed_at"], utc=True), df[column], linewidth=1.6, label=label)
+        plotted += 1
+    if plotted == 0:
+        plt.close(fig)
         return
-
-    df["observed_at"] = pd.to_datetime(df["observed_at"])
-    label = f"{city}, {country}" if country else city
-    slug = city.lower().replace(" ", "_")
-
-    print(f"\n=== Weather Summary: {label} ({len(df)} rows) ===")
-    print(
-        f"Temp (°C)    -> min: {df['temperature_c'].min():.1f}, avg: {df['temperature_c'].mean():.1f}, max: {df['temperature_c'].max():.1f}"
-    )
-    print(
-        f"Humidity (%) -> min: {df['humidity_pct'].min():.0f}, avg: {df['humidity_pct'].mean():.0f}, max: {df['humidity_pct'].max():.0f}"
-    )
-
-    out_dir.mkdir(parents=True, exist_ok=True)
-
-    fig, ax = plt.subplots(figsize=(9.5, 4.4))
-    ax.plot(df["observed_at"], df["temperature_c"], color="#d97706", linewidth=1.8)
-    ax.set_title(f"Temperature Trend — {label}")
-    ax.set_xlabel("Local Time")
-    ax.set_ylabel("Temperature (°C)")
+    ax.set_title(title)
+    ax.set_xlabel("Time (UTC)")
+    ax.set_ylabel(ylabel)
+    ax.legend(loc="center left", bbox_to_anchor=(1, 0.5), fontsize="small")
     ax.grid(True, linestyle="--", alpha=0.4)
     fig.autofmt_xdate()
     fig.tight_layout()
-    temp_path = out_dir / f"{slug}_temperature.png"
-    fig.savefig(temp_path, dpi=200)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_path, dpi=200, bbox_inches="tight")
     plt.close(fig)
-
-    fig, ax = plt.subplots(figsize=(9.5, 4.4))
-    ax.plot(df["observed_at"], df["humidity_pct"], color="#2563eb", linewidth=1.8)
-    ax.set_title(f"Relative Humidity Trend — {label}")
-    ax.set_xlabel("Local Time")
-    ax.set_ylabel("Humidity (%)")
-    ax.grid(True, linestyle="--", alpha=0.4)
-    fig.autofmt_xdate()
-    fig.tight_layout()
-    hum_path = out_dir / f"{slug}_humidity.png"
-    fig.savefig(hum_path, dpi=200)
-    plt.close(fig)
-
-    print(f"Saved charts: {temp_path}, {hum_path}")
-
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Global Weather Time-Series Tracker")
-    parser.add_argument(
-        "--city",
-        default=None,
-        help="Any city name in the world (e.g. 'Tokyo', 'London', 'Lagos', 'New York')",
-    )
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--cities", nargs="+", default=None)
     parser.add_argument("--db", default=DEFAULT_DB)
     parser.add_argument("--out-dir", default="outputs")
     args = parser.parse_args()
 
-    city_query = args.city or input("Enter any city in the world: ").strip()
-    if not city_query:
-        raise SystemExit("City name cannot be empty.")
+    cities = MAJOR_GLOBAL_CITIES if not args.cities else [c.strip() for item in args.cities for c in item.split(",") if c.strip()]
+    prefix = "global" if not args.cities else "_".join(c.lower().replace(" ", "_") for c in cities[:3])
 
-    loc = geocode_city(city_query)
-    print(
-        f"Resolved '{city_query}' -> {loc['city']}, {loc['country']} "
-        f"({loc['latitude']:.4f}, {loc['longitude']:.4f}, {loc['timezone']})"
-    )
-
-    payload = fetch_weather(loc["latitude"], loc["longitude"], loc["timezone"])
     conn = connect_db(args.db)
+    locations, rows = [], []
     try:
-        inserted, skipped = store_observations(conn, loc, payload)
-        print(f"Stored {inserted} new hourly rows ({skipped} duplicates skipped).")
-        report_and_plot(conn, loc["city"], loc["country"], Path(args.out_dir))
+        for q in cities:
+            try:
+                loc = geocode_city(q)
+                payload = fetch_weather(loc["latitude"], loc["longitude"], loc["timezone"])
+                store_observations(conn, loc, payload)
+                locations.append(loc)
+                cur = payload.get("current", {})
+                rows.append((f"{loc['city']}, {loc['country']}", cur.get("temperature_2m"), cur.get("relative_humidity_2m"), cur.get("wind_speed_10m"), cur.get("time", "")))
+            except Exception as e:
+                print(f"[Skipped] {q}: {e}")
+        print("\nCity                       Temp(C)  Hum(%)  Wind(km/h)  Local Time")
+        print("-" * 72)
+        for label, t, h, w, ts in rows:
+            print(f"{label[:26]:<26} {str(t):>7}  {str(h):>6}  {str(w):>10}  {ts}")
+        out_dir = Path(args.out_dir)
+        plot_metric(conn, locations, "temperature_c", "Temperature (°C)", "Global Temperature Trend (UTC)", out_dir / f"{prefix}_temperature.png")
+        plot_metric(conn, locations, "humidity_pct", "Humidity (%)", "Global Humidity Trend (UTC)", out_dir / f"{prefix}_humidity.png")
+        print(f"\nSaved: {out_dir / f'{prefix}_temperature.png'} and {out_dir / f'{prefix}_humidity.png'}")
     finally:
         conn.close()
-
 
 if __name__ == "__main__":
     main()
