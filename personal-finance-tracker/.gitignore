@@ -1,0 +1,25 @@
+# Python bytecode & cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Local SQLite databases (keep real personal finances off GitHub)
+*.db
+*.sqlite
+*.sqlite3
+
+# Generated CSV exports & local outputs
+outputs/*.csv
+outputs/*.png
+!outputs/.gitkeep
+
+# Editor & OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
