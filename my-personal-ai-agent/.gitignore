@@ -1,0 +1,40 @@
+# Secrets & environment
+.env
+.env.*
+!.env.example
+
+# Local databases & generated agent memory/logs
+memory/agent.db
+memory/agent.db-*
+memory/audit.jsonl
+agent_memory.db
+*.db
+*.sqlite
+*.sqlite3
+
+# Generated deliverables (keep folder structure if desired)
+outputs/
+!outputs/.gitkeep
+
+# Optional: keep local personal/private notes out of git
+# Uncomment if you don't want knowledge/ notes pushed publicly
+# knowledge/*.md
+# knowledge/*.txt
+
+# Python cache & bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# IDE / OS clutter
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini
