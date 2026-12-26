@@ -63,7 +63,9 @@ def ensure_dirs_and_memory() -> sqlite3.Connection:
     return conn
 
 
-def log_audit(conn: sqlite3.Connection, event_type: str, detail: str, approved: bool) -> None:
+def log_audit(
+    conn: sqlite3.Connection, event_type: str, detail: str, approved: bool
+) -> None:
     now = datetime.now(timezone.utc).isoformat()
     conn.execute(
         "INSERT INTO audit_events (event_type, detail, approved, created_at) VALUES (?, ?, ?, ?)",
@@ -71,7 +73,12 @@ def log_audit(conn: sqlite3.Connection, event_type: str, detail: str, approved: 
     )
     conn.commit()
 
-    record = {"ts": now, "event": event_type, "approved": approved, "detail": detail[:2000]}
+    record = {
+        "ts": now,
+        "event": event_type,
+        "approved": approved,
+        "detail": detail[:2000],
+    }
     with AUDIT_JSONL_PATH.open("a", encoding="utf-8") as f:
         f.write(json.dumps(record, ensure_ascii=False) + "\n")
 
@@ -87,7 +94,9 @@ def ask_yes_no(prompt: str) -> bool:
 
 def append_decision_memory(workflow: str, goal: str, output_file: Path) -> None:
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    entry = f"- [{stamp}] Completed **{workflow}** on **{goal}** -> `{output_file.name}`\n"
+    entry = (
+        f"- [{stamp}] Completed **{workflow}** on **{goal}** -> `{output_file.name}`\n"
+    )
     with CONTEXT_MD_PATH.open("a", encoding="utf-8") as f:
         f.write(entry)
 
@@ -147,7 +156,9 @@ def main() -> None:
     product_cmd.add_argument("--model", default=GEMINI_MODEL)
 
     history_cmd = sub.add_parser("history", help="Print recent runs and audit events")
-    history_cmd.add_argument("--limit", type=int, default=10, help="Number of rows to show")
+    history_cmd.add_argument(
+        "--limit", type=int, default=10, help="Number of rows to show"
+    )
 
     args = parser.parse_args()
 
@@ -188,7 +199,9 @@ def main() -> None:
         print(f"2. Search & fetch sources via Python HTTP for: {goal}")
         print(f"3. {step3_desc}")
         print(f"4. Run grounding/citation self-check & save to: {out_path}")
-        print("Guardrails active: untrusted-data framing, self-check audit, diff preview on overwrite.")
+        print(
+            "Guardrails active: untrusted-data framing, self-check audit, diff preview on overwrite."
+        )
 
         if not ask_yes_no("\nApprove this plan?"):
             log_audit(conn, "plan_approval", f"{args.command}:{goal}", False)
@@ -227,7 +240,9 @@ def main() -> None:
             existing_text = out_path.read_text(encoding="utf-8", errors="replace")
             print(f"\n=== DIFF PREVIEW ({out_path.name}) ===")
             print(build_diff_preview(existing_text, final_text, out_path.name))
-            if not ask_yes_no(f"\nFile already exists ({out_path.name}). Overwrite it?"):
+            if not ask_yes_no(
+                f"\nFile already exists ({out_path.name}). Overwrite it?"
+            ):
                 log_audit(conn, "overwrite_file", str(out_path), False)
                 print("Skipped writing output file.")
                 return
@@ -248,7 +263,9 @@ def main() -> None:
             f"{out_path} ({len(urls)} sources, grounding_passed={report.passed})",
             True,
         )
-        print(f"\nSaved {args.command} output to: {out_path} (grounding={'PASS' if report.passed else 'WARN'})")
+        print(
+            f"\nSaved {args.command} output to: {out_path} (grounding={'PASS' if report.passed else 'WARN'})"
+        )
     finally:
         conn.close()
 
